@@ -107,6 +107,7 @@ baseline_outcomes_file <- "data/processed/all_baseline_outcomes.csv"
 # based on ages 18+, the baseline health outcomes are only available in 5 year age groups
 # for the mortality outcomes (e.g. 15-19) We include only 18+ in the analysis, but
 # apply the 15-19 age group baseline rate to 18 and 19 year-olds,
+
 outcome_min_age <- c(
   "All-cause mortality"              = 18L,
   "Ischemic heart disease mortality" = 18L,
