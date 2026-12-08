@@ -38,29 +38,32 @@ unit_line <- function(level) {
 }
 
 # -----------------------------------------------------------------------------
-# Health outcomes at baseline: leaflet palette (viridis). "quantile": up to n classes with
-# equal numbers of areas (continuous when there are too few distinct values).
+# Health outcomes at baseline: continuous single-colour scale, light to dark
+# blue, linear. from_zero = TRUE starts the scale at 0, so colour intensity is
+# proportional to the rate (twice the rate looks about twice as dark);
+# FALSE spreads the colours over the data's own range, which stretches small
+# differences but no longer shows them in proportion. The legend is a
+# gradient covering the whole scale.
 # -----------------------------------------------------------------------------
-make_palette <- function(values, scale = c("quantile", "continuous"), n = 5,
-                         palette = "viridis", reverse = FALSE) {
-  scale <- match.arg(scale)
-  v <- values[is.finite(values)]
-  # One value (e.g. a state rate) or none: leaflet can't build a legend from a
-  # zero-width range, so return a one-entry scale in result_scale()'s format
-  if (length(unique(v)) <= 1) {
-    col <- leaflet::colorNumeric(palette, domain = c(0, 1))(0.5)
+baseline_colours <- c("#eff3ff", "#08306b")
+
+make_palette <- function(values, from_zero = TRUE, colours = baseline_colours) {
+  v  <- values[is.finite(values)]
+  lo <- if (length(v) == 0) 0 else if (from_zero) min(0, v) else min(v)
+  hi <- if (length(v) == 0) 1 else max(v)
+  # No range to show (no values, or one value not drawn from 0): leaflet can't
+  # build a legend from a zero-width range, so return a one-entry scale in
+  # result_scale()'s format
+  if (length(v) == 0 || hi <= lo) {
+    col <- colours[length(colours)]
     return(list(fn = function(x) ifelse(is.finite(x), col, na_colour),
                 colors = if (length(v)) col else character(0),
                 labels = if (length(v)) fmt_num(v[1]) else character(0),
                 n_capped = 0))
   }
-  if (scale == "quantile") {
-    brks <- unique(stats::quantile(v, probs = seq(0, 1, length.out = n + 1), names = FALSE))
-    if (length(brks) >= 3)
-      return(leaflet::colorBin(palette, bins = brks, na.color = na_colour,
-                               reverse = reverse, pretty = FALSE))
-  }
-  leaflet::colorNumeric(palette, domain = range(v), na.color = na_colour, reverse = reverse)
+  pal <- leaflet::colorNumeric(colours, domain = c(lo, hi), na.color = na_colour)
+  attr(pal, "legend_range") <- c(lo, hi)   # so the legend starts at 0 too
+  pal
 }
 
 # -----------------------------------------------------------------------------
@@ -161,7 +164,8 @@ draw_choropleth <- function(proxy, d, scale, legend_title, level, fit = FALSE,
 
   any_na <- any(is.na(d$value))
   proxy <- if (is_pal) {
-    leaflet::addLegend(proxy, position = "bottomleft", pal = scale, values = d$value,
+    leaflet::addLegend(proxy, position = "bottomleft", pal = scale,
+                       values = c(attr(scale, "legend_range"), d$value),
                        title = legend_title, opacity = 0.9, na.label = na_label,
                        labFormat = leaflet::labelFormat(big.mark = ","))
   } else {

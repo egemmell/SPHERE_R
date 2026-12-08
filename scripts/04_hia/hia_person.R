@@ -59,9 +59,14 @@
 # "run" = one health outcome specification (run_specs: outcome, baseline-rate
 # source, rate geography, age lookup, strata, q_flags).
 #
+# Settings live in the configs; this script keeps only the Monte Carlo
+# settings (section A3) and the age bands of each rate source (section B).
+#
 # Inputs
-#   config.R                      analysis geography, GEOID helpers, load_project()
-#   config/projects/<project>.R   comparisons, hia_sources, pollutant names
+#   config.R                      analysis geography, GEOID helpers, load_project(),
+#                                 relative risks (rr_table), rr_keys, counterfactuals,
+#                                 outcome_min_age
+#   config/projects/<project>.R   comparisons, hia_sources, pollutant names, run_specs
 #   <processed>/<project>/prep_<timestamp>/   from prepare_exposure_population.R
 #     population.parquet, exposure/<scenario>/<source>.parquet, manifest.csv
 #     A block-level prep serves tract, block-group and block analyses: the
@@ -74,7 +79,8 @@
 #     (block-group and block only), by_rate_geo, by_county, by_race, by_sex,
 #     cells_long (not for blocks)                                   (.csv)
 #   totals_all.csv     every comparison x source x run x pollutant
-#   hia_config.rds     settings, prep folder, comparisons run
+#   hia_config.rds     settings, prep folder, comparisons run, outcome_min_age
+#   (every output row records min_age, the minimum age applied to its outcome)
 # =============================================================================
 
 library(dplyr)
@@ -102,16 +108,11 @@ cfg      <- load_project(project)
 pollutants <- names(cfg$pollutant_cols)   # exposure column names, e.g. PM25, NO2, BC
 cf_name    <- "counterfactual"            # reference name for a baseline burden analysis
 
-# ---- A2. Pollutants: RR table key and counterfactual -------------------------
-# rr_keys: pollutant -> exposure name in rr_table. Kept as "TotalPM25" so seeds
-# (and results) match earlier runs of the pipeline.
-rr_keys         <- c(PM25 = "TotalPM25", NO2 = "NO2", BC = "BC")
-counterfactuals <- c(PM25 = 0, NO2 = 0, BC = 0)   # burden analyses only
-
+# ---- A2. Pollutants: RR keys and counterfactuals (config.R) ------------------
 if (length(setdiff(pollutants, names(rr_keys))) > 0)
-  stop("No rr_keys entry for pollutant(s): ", paste(setdiff(pollutants, names(rr_keys)), collapse = ", "))
+  stop("No rr_keys entry in config.R for pollutant(s): ", paste(setdiff(pollutants, names(rr_keys)), collapse = ", "))
 if (length(setdiff(pollutants, names(counterfactuals))) > 0)
-  stop("No counterfactual for pollutant(s): ",
+  stop("No counterfactual in config.R for pollutant(s): ",
        paste(setdiff(pollutants, names(counterfactuals)), collapse = ", "))
 
 # ---- A3. Monte Carlo ----------------------------------------------------------
@@ -206,6 +207,14 @@ age_lookups <- list(
     age <= 4 ~ "0 to 4", age <= 17 ~ "5 to 17",
     age <= 64 ~ "18 to 64", TRUE ~ "65 plus")),
 
+  # Children's and adults' CHIS bands separately, so a children's run does not
+  # count adults as persons without a rate (and vice versa)
+  "CHIS_child_granular" = tibble(age = 0:99) %>% mutate(age_grp = case_when(
+    age <= 4 ~ "0 to 4", age <= 17 ~ "5 to 17", TRUE ~ NA_character_)),
+
+  "CHIS_adult_granular" = tibble(age = 0:99) %>% mutate(age_grp = case_when(
+    age < 18 ~ NA_character_, age <= 64 ~ "18 to 64", TRUE ~ "65 plus")),
+
   "CHIS_adult_aggregate" = tibble(age = 0:99) %>%
     mutate(age_grp = if_else(age >= 18, "18 plus", NA_character_)),
 
@@ -217,29 +226,16 @@ age_lookups <- list(
 )
 
 # =============================================================================
-# C. Risk ratios
+# C. Relative risks (rr_table in config.R)
 # =============================================================================
 
-rr_table <- tribble(
-  ~exposure,   ~otcm_nm,                                        ~rr_central, ~rr_lower, ~rr_upper, ~increment,
-  "NO2",       "All-cause mortality",                                  1.04,      1.01,      1.06,        10,
-  "BC",        "All-cause mortality",                                  1.02,      1.00,      1.04,         1,
-  "TotalPM25", "All-cause mortality",                                  1.03,      1.01,      1.05,         5,
-  "NO2",       "Ischemic heart disease mortality",                     1.05,      1.03,      1.08,        10,
-  "BC",        "Ischemic heart disease mortality",                     1.05,      0.99,      1.11,         1,
-  "TotalPM25", "Ischemic heart disease mortality",                     1.07,      1.04,      1.10,         5,
-  "NO2",       "Lung cancer mortality",                                1.04,      1.01,      1.07,        10,
-  "BC",        "Lung cancer mortality",                                1.02,      0.88,      1.19,         1,
-  "TotalPM25", "Lung cancer mortality",                                1.06,      0.99,      1.13,         5,
-  "NO2",       "Current asthma prevalence (children)",                 1.12,      1.02,      1.23,        10, # active asthma RR
-  "BC",        "Current asthma prevalence (children)",                 1.25,      0.98,      1.59,         1, # active asthma RR
-  "NO2",       "Asthma incidence (children)",                          1.05,      0.99,      1.12,        10, # asthma onset RR
-  "BC",        "Asthma incidence (children)",                          1.11,      0.94,      1.31,         1, # asthma onset RR
-  "TotalPM25", "Asthma incidence (children)",                          1.33,      0.90,      1.98,         5, # asthma onset RR
-  "NO2",       "Asthma incidence (adults)",                            1.10,      1.01,      1.21,        10, # adult asthma onset RR
-  "NO2",       "Acute lower respiratory infection (children)",         1.09,      1.03,      1.16,        10,
-  "BC",        "Acute lower respiratory infection (children)",         1.30,      0.78,      2.18,         1
-) %>%
+need_rr <- c("exposure", "otcm_nm", "rr_central", "rr_lower", "rr_upper", "increment")
+if (length(setdiff(need_rr, names(rr_table))) > 0)
+  stop("rr_table in config.R lacks column(s): ", paste(setdiff(need_rr, names(rr_table)), collapse = ", "))
+if (anyDuplicated(rr_table[c("exposure", "otcm_nm")]))
+  stop("rr_table in config.R has duplicated exposure x outcome rows.")
+
+rr_table <- as_tibble(rr_table) %>%
   mutate(
     beta_central = log(rr_central) / increment,
     beta_lower   = log(rr_lower)   / increment,
@@ -247,7 +243,7 @@ rr_table <- tribble(
   )
 
 # =============================================================================
-# C2. Minimum age for adult-derived RRs
+# C2. Minimum age for adult-derived RRs (outcome_min_age in config.R)
 # =============================================================================
 
 apply_min_age <- function(pop, otcm, age_lkp, tag) {
@@ -273,30 +269,51 @@ apply_min_age <- function(pop, otcm, age_lkp, tag) {
 }
 
 # =============================================================================
-# D. Run specifications (one health outcome definition per run)
+# D. Run specifications (run_specs in the project config)
 #
-# rate_source: baseline-rate data source (the `source` column of all_outcomes).
-# q_flags: q_flag values of the baseline-rate cells used in the run
-# (0 reliable, 1 suppressed/imputed, 2 unstable, 3 no estimate).
+# One health outcome definition per run. rate_source: baseline-rate data source
+# (the `source` column of all_outcomes). q_flags: q_flag values of the
+# baseline-rate cells used in the run (0 reliable, 1 suppressed/imputed,
+# 2 unstable, 3 no estimate).
 # =============================================================================
 
-run_specs <- tribble(
-  ~run_id,    ~otcm_nm,                                       ~rate_source, ~geolevl, ~age_lookup_key,         ~strata,            ~q_flags,  ~label,
-  "run_01",   "All-cause mortality",                          "USALEEP",    "tract",  "USALEEP",               list(character(0)), list(0L),  "All-cause mortality | USALEEP | tract | age",
-  "run_02",   "All-cause mortality",                          "IHME",       "county", "IHME",                  list(character(0)), list(0L),  "All-cause mortality | IHME | county | age",
-  "run_11s2", "Current asthma prevalence (children)",         "CHIS",       "county", "CHIS_child_aggregate",  list(character(0)), list(0:2), "Child asthma | CHIS | county | 0-17 | incl. imputed + unstable",
-  "run_14s",  "Ischemic heart disease mortality",             "CDC Wonder", "county", "CDC Wonder",            list(character(0)), list(0:2), "IHD | CDC Wonder | county | age | incl. imputed + unstable",
-  "run_18",   "Lung cancer mortality",                        "IHME",       "county", "IHME",                  list(character(0)), list(0L),  "Lung cancer | IHME | county | age",
-  "run_22",   "Acute lower respiratory infection (children)", "HCAi",       "county", "HCAi",                  list(character(0)), list(0L),  "ALRI | HCAi | county | 0-17",
-  "run_24",   "Asthma incidence (children)",                  "IHMEGBD",    "state",  "IHMEGBDc",              list(character(0)), list(0L),  "Child asthma incidence | IHMEGBD | state | age",
-  "run_25",   "Asthma incidence (adults)",                    "IHMEGBD",    "state",  "IHMEGBDa",              list(character(0)), list(0L),  "Adult asthma incidence | IHMEGBD | state | age"
-  # Other runs with different strata (e.g. list("race_grp"), list("sex_grp")) may be added.
-) %>%
-  mutate(strata  = map(strata,  ~ .x[[1]]),
-         q_flags = map(q_flags, ~ as.integer(.x[[1]])))
+cfg$run_specs <- Filter(Negate(is.null), cfg$run_specs)   # drop the closing NULL
+if (length(cfg$run_specs) == 0)
+  stop("No run_specs in config/projects/", project, ".R (all commented out?).")
+
+need_run <- c("run_id", "otcm_nm", "rate_source", "geolevl", "age_lookup_key", "q_flags", "label")
+for (r in cfg$run_specs) {
+  miss <- setdiff(need_run, names(r))
+  if (length(miss) > 0)
+    stop("run_specs entry ", if (is.null(r$run_id)) "(no run_id)" else r$run_id,
+         " lacks: ", paste(miss, collapse = ", "))
+}
+
+run_specs <- tibble(
+  run_id         = map_chr(cfg$run_specs, "run_id"),
+  otcm_nm        = map_chr(cfg$run_specs, "otcm_nm"),
+  rate_source    = map_chr(cfg$run_specs, "rate_source"),
+  geolevl        = map_chr(cfg$run_specs, "geolevl"),
+  age_lookup_key = map_chr(cfg$run_specs, "age_lookup_key"),
+  strata         = map(cfg$run_specs, ~ as.character(if (is.null(.x$strata)) character(0) else .x$strata)),
+  q_flags        = map(cfg$run_specs, ~ as.integer(.x$q_flags)),
+  label          = map_chr(cfg$run_specs, "label")
+)
 
 stopifnot("Every run needs at least one q_flag" = all(lengths(run_specs$q_flags) > 0),
           "run_id values must be unique"         = !anyDuplicated(run_specs$run_id))
+bad <- setdiff(run_specs$age_lookup_key, names(age_lookups))
+if (length(bad) > 0)
+  stop("run_specs: unknown age_lookup_key(s) ", paste(bad, collapse = ", "),
+       "\n  Available: ", paste(names(age_lookups), collapse = ", "))
+bad <- setdiff(run_specs$geolevl, c("tract", "county", "state"))
+if (length(bad) > 0) stop("run_specs: geolevl must be tract, county or state, not ", paste(bad, collapse = ", "))
+bad <- setdiff(unlist(run_specs$strata), c("sex_grp", "race_grp"))
+if (length(bad) > 0) stop("run_specs: strata may only be sex_grp and race_grp, not ", paste(bad, collapse = ", "))
+no_rr <- setdiff(run_specs$otcm_nm, rr_table$otcm_nm)
+if (length(no_rr) > 0)
+  warning("run_specs outcome(s) with no relative risk in rr_table (config.R), skipped: ",
+          paste(no_rr, collapse = ", "))
 
 # =============================================================================
 # E. Core function — person-level change in attributable cases
@@ -427,6 +444,9 @@ run_hia_person <- function(merged_data, run_row, rr_row, pollutant, comp_meta, i
 
   if ("sex_grp"  %in% active_strata && !"sex_grp"  %in% names(pop)) pop <- rename(pop, sex_grp  = sex)
   if ("race_grp" %in% active_strata && !"race_grp" %in% names(pop)) pop <- rename(pop, race_grp = race)
+  # Missing sex/race codes: "Unknown", so they group like any other value
+  # (an unmatched race gets the Total rate in E4b; an unmatched sex has no rate)
+  for (s in active_strata) pop[[s]] <- coalesce(as.character(pop[[s]]), "Unknown")
 
   if (nrow(pop) == 0) {
     message(tag, " No persons matched age lookup — skipping.")
@@ -673,6 +693,7 @@ run_hia_person <- function(merged_data, run_row, rr_row, pollutant, comp_meta, i
       rr_key         = rr_row$exposure,
       counterfactual = if (is_burden) unname(counterfactuals[[pollutant]]) else NA_real_,
       q_flags        = paste(q_keep, collapse = ","),
+      min_age        = as.numeric(unname(outcome_min_age[otcm])),   # NA = no age restriction
       n_sim          = n_sim,
       analysis_geo   = analysis_geo
     )
@@ -974,7 +995,8 @@ out_dir <- file.path(cfg$paths$results, paste0(script_name, "_", analysis_geo, "
 dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
 saveRDS(list(project_config = cfg, hia_timestamp = hia_timestamp, prep_dir = prep_dir,
              analysis_geo = analysis_geo, comparisons_run = comparisons, rr_keys = rr_keys,
-             counterfactuals = counterfactuals, n_sim = n_sim, seed = seed,
+             counterfactuals = counterfactuals, outcome_min_age = outcome_min_age,
+             n_sim = n_sim, seed = seed,
              run_specs = run_specs, rr_table = rr_table),
         file.path(out_dir, "hia_config.rds"))
 

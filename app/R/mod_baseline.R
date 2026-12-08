@@ -20,9 +20,8 @@ baseline_ui <- function(id, outcomes) {
                                       "Upper 95% CI" = "mx_upper",
                                       "Relative CI width" = "ci_rel"),
                           selected = "mx"),
-      shiny::radioButtons(ns("scale"), "Colour scale",
-                          choices = c("Quintiles" = "quantile", "Continuous" = "continuous"),
-                          inline = TRUE),
+      shiny::radioButtons(ns("scale"), "Colour scale starts at",
+                          choices = c("0" = "zero", "Lowest value" = "min"), inline = TRUE),
       shiny::hr(),
       shiny::uiOutput(ns("summary")),
       shiny::downloadButton(ns("download"), "Download selection (CSV)", class = "btn-sm")
@@ -43,6 +42,9 @@ baseline_server <- function(id, outcomes_df, geo) {
       sel <- if (!is.null(cur) && cur %in% choices) cur
              else if (!is.null(prefer) && any(prefer %in% choices)) prefer[prefer %in% choices][1]
              else choices[1]
+      # Hold the input until the browser sends the new value, so nothing is
+      # computed with a stale choice (e.g. an old dataset with a new outcome)
+      if (!identical(cur, sel)) shiny::freezeReactiveValue(input, inputId)
       shiny::updateSelectInput(session, inputId, choices = choices, selected = sel)
     }
 
@@ -59,7 +61,7 @@ baseline_server <- function(id, outcomes_df, geo) {
     })
 
     # Age bands the HIA uses: bands lying entirely below the outcome's minimum
-    # age (outcome_min_age in config.R, e.g. 15+ for adult-RR mortality) are
+    # age (outcome_min_age in config.R, e.g. 18+ for adult-RR mortality) are
     # dropped. A band that straddles it (e.g. "10 to 19") is kept: the HIA
     # applies its rate to ages at or above the minimum only.
     min_age <- shiny::reactive(min_age_for(input$outcome))
@@ -125,8 +127,7 @@ baseline_server <- function(id, outcomes_df, geo) {
     last_lvl <- shiny::reactiveVal("")
     shiny::observe({
       md <- map_data()
-      pal <- make_palette(md$sf$value,
-                          scale = if (md$lvl == "state") "continuous" else input$scale)
+      pal <- make_palette(md$sf$value, from_zero = !identical(input$scale, "min"))
       title <- if (input$metric == "ci_rel") "Relative CI width<br>(upper \u2212 lower) / rate"
                else gsub(" per ", "<br>per ", md$unit)
       fit <- shiny::isolate(last_lvl()) != md$lvl

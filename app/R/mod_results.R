@@ -56,7 +56,10 @@ results_ui <- function(id) {
   )
 }
 
-results_server <- function(id, root, geo) {
+# active: reactive, TRUE while this tab is shown. Nothing is read or drawn
+# until the tab is first opened, so large (block-level) results don't hold up
+# the other tabs: Shiny does one thing at a time.
+results_server <- function(id, root, geo, active = shiny::reactive(TRUE)) {
   shiny::moduleServer(id, function(input, output, session) {
 
     update_keep <- function(inputId, choices, prefer = NULL) {
@@ -65,11 +68,16 @@ results_server <- function(id, root, geo) {
       sel <- if (!is.null(cur) && cur %in% vals) cur
              else if (!is.null(prefer) && any(prefer %in% vals)) prefer[prefer %in% vals][1]
              else vals[1]
+      if (!identical(cur, sel)) shiny::freezeReactiveValue(input, inputId)
       shiny::updateSelectInput(session, inputId, choices = choices, selected = sel)
     }
 
+    opened <- shiny::reactiveVal(FALSE)
+    shiny::observe({ if (isTRUE(active())) opened(TRUE) })
+
     # ---- HIA runs, comparisons, sources -------------------------------------
     runs <- shiny::reactive({
+      shiny::req(opened())
       input$rescan
       find_hia_runs(root)
     })
@@ -135,7 +143,8 @@ results_server <- function(id, root, geo) {
 
     shiny::observe({
       g <- result_geos(src_path(), hia_row()$geo)
-      update_keep("geo", stats::setNames(names(g), unname(geo_word[g])))
+      update_keep("geo", stats::setNames(names(g), unname(geo_word[g])),
+                  prefer = c("by_tract", "by_geo"))
     })
     level <- shiny::reactive({
       g <- result_geos(src_path(), hia_row()$geo)

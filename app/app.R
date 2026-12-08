@@ -16,6 +16,9 @@
 # =============================================================================
 
 library(shiny)
+# sf must be loaded before any map layer is used: shapes read back from the
+# cache (data/processed/app_cache/) only join as sf objects once sf is loaded
+suppressPackageStartupMessages(library(sf))
 
 root <- find_repo_root()
 load_config(root)
@@ -35,6 +38,7 @@ navbar_args <- if (utils::packageVersion("bslib") >= "0.9.0") {
 
 ui <- do.call(bslib::page_navbar, c(navbar_args, list(
   title = "BREATHE HIA",
+  id    = "main_tabs",
   theme = bslib::bs_theme(version = 5, bootswatch = "flatly"),
   bslib::nav_panel("Health outcomes at baseline", baseline_ui("baseline", outcome_choices)),
   bslib::nav_panel("Results map",    results_ui("results")),
@@ -44,12 +48,13 @@ ui <- do.call(bslib::page_navbar, c(navbar_args, list(
     .navbar > .container-fluid { flex-wrap: nowrap; }
     .navbar .navbar-nav { flex-direction: row; gap: 1.25rem; }
     .navbar .navbar-collapse { display: flex !important; flex-basis: auto; }
+    .navbar .nav-link, .navbar-brand { white-space: nowrap; }
   "))
 )))
 
 server <- function(input, output, session) {
   baseline_server("baseline", baseline, geo)
-  results_server("results", root, geo)
+  results_server("results", root, geo, active = shiny::reactive(input$main_tabs == "Results map"))
 }
 
 shinyApp(ui, server)
