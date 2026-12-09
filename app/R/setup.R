@@ -70,19 +70,31 @@ make_geo_store <- function(root, close_m = 100) {
   cache     <- new.env()
   cache_dir <- file.path(root, "data", "processed", "app_cache")
 
+  # Smallest polygon piece kept (m2), by level. Smaller pieces (offshore
+  # rocks and islets, slivers along the shore) show as specks or dashes on the
+  # map; each unit's largest piece is always kept. 0.5 km2 drops e.g. the
+  # Farallon Islands from San Francisco County; 0.01 km2 is 100 m x 100 m.
+  min_piece_m2 <- c(county = 5e5, tract = 1e4, block_group = 1e4, block = 0)
+
   # One MULTIPOLYGON per GEOID: polygon parts only (st_make_valid() and
   # st_intersection() can add stray lines or points, which leaflet can't
-  # draw), pieces rejoined
-  clean <- function(x) {
+  # draw), small pieces dropped, pieces rejoined
+  clean <- function(x, level) {
     x <- sf::st_make_valid(sf::st_transform(x, 3310))
     if (any(sf::st_geometry_type(x) == "GEOMETRYCOLLECTION"))
       x <- sf::st_collection_extract(x, "POLYGON", warn = FALSE)
     x <- x[!sf::st_is_empty(x), ]
-    if (anyDuplicated(x$geoid))
-      x <- x |>
-        dplyr::group_by(geoid, place) |>
-        dplyr::summarise(.groups = "drop")
-    sf::st_cast(x, "MULTIPOLYGON")
+    min_a <- min_piece_m2[[level]]
+    if (min_a > 0) {
+      x <- suppressWarnings(sf::st_cast(sf::st_cast(x, "MULTIPOLYGON"), "POLYGON"))
+      a <- as.numeric(sf::st_area(x))
+      biggest <- stats::ave(a, x$geoid, FUN = function(v) v == max(v)) == 1
+      x <- x[a >= min_a | biggest, ]
+    }
+    x |>
+      dplyr::group_by(geoid, place) |>
+      dplyr::summarise(.groups = "drop") |>
+      sf::st_cast("MULTIPOLYGON")
   }
 
   # Cached on disk, keyed by the boundary file's modification time
@@ -94,10 +106,15 @@ make_geo_store <- function(root, close_m = 100) {
   }
   disk_cached <- function(name, build) {
     f <- file.path(cache_dir, sprintf("%s_%s.rds", name, boundary_stamp()))
-    if (file.exists(f)) return(readRDS(f))
+    if (file.exists(f)) {
+      loadNamespace("sf")   # a cached sf object needs sf loaded to keep its sf methods
+      return(readRDS(f))
+    }
     x <- build()
     dir.create(cache_dir, recursive = TRUE, showWarnings = FALSE)
-    old <- list.files(cache_dir, pattern = paste0("^", name, "_.*\\.rds$"), full.names = TRUE)
+    # Remove older builds of the same layer (other settings or versions)
+    old <- list.files(cache_dir, pattern = paste0("^", sub("_close.*$", "", name), "_.*\\.rds$"),
+                      full.names = TRUE)
     unlink(old)
     saveRDS(x, f)
     x
@@ -128,9 +145,9 @@ make_geo_store <- function(root, close_m = 100) {
       raw <- raw[!raw$water_only, ]
       x <- sf::st_sf(geoid = as.character(raw$GEOID), geometry = sf::st_geometry(raw))
       x$place <- unname(sfba_lookup[substr(x$geoid, 1, 5)])
-      return(sf::st_transform(clean(x), 4326))
+      return(sf::st_transform(clean(x, "block"), 4326))
     }
-    disk_cached(sprintf("%s_land_close%dm", level, close_m), function() {
+    disk_cached(sprintf("%s_land_close%dm_v2", level, close_m), function() {
       notify(sprintf("Building %s map shapes (first time only)...", geo_word[[level]]),
                               duration = 6)
       raw <- in_root(root, load_sfba_geo(level, map = FALSE))   # exact, water included
@@ -140,7 +157,7 @@ make_geo_store <- function(root, close_m = 100) {
         sf::st_make_valid()
       x$place <- unname(sfba_lookup[substr(x$geoid, 1, 5)])
       x <- suppressWarnings(sf::st_intersection(x, land_mask()))
-      sf::st_transform(clean(x), 4326)
+      sf::st_transform(clean(x, level), 4326)
     })
   }
 

@@ -114,6 +114,43 @@ outcome_min_age <- c(
 )
 
 # -----------------------------------------------------------------------------
+# Relative risks (hia_person.R)
+# -----------------------------------------------------------------------------
+# One row per exposure x outcome. RR per `increment` of the exposure
+# (ug/m3); hia_person.R uses beta = log(RR) / increment, with the 95% CI
+# giving the SE of beta. `exposure` is the RR key (rr_keys below), not
+# the pollutant column name.
+rr_table <- read.csv(strip.white = TRUE, stringsAsFactors = FALSE, text = "
+exposure,  otcm_nm,                                      rr_central, rr_lower, rr_upper, increment, note
+NO2,       All-cause mortality,                                1.04,     1.01,     1.06,        10,
+BC,        All-cause mortality,                                1.02,     1.00,     1.04,         1,
+TotalPM25, All-cause mortality,                                1.03,     1.01,     1.05,         5,
+NO2,       Ischemic heart disease mortality,                   1.05,     1.03,     1.08,        10,
+BC,        Ischemic heart disease mortality,                   1.05,     0.99,     1.11,         1,
+TotalPM25, Ischemic heart disease mortality,                   1.07,     1.04,     1.10,         5,
+NO2,       Lung cancer mortality,                              1.04,     1.01,     1.07,        10,
+BC,        Lung cancer mortality,                              1.02,     0.88,     1.19,         1,
+TotalPM25, Lung cancer mortality,                              1.06,     0.99,     1.13,         5,
+NO2,       Current asthma prevalence (children),               1.12,     1.02,     1.23,        10, active asthma RR
+BC,        Current asthma prevalence (children),               1.25,     0.98,     1.59,         1, active asthma RR
+NO2,       Asthma incidence (children),                        1.05,     0.99,     1.12,        10, asthma onset RR
+BC,        Asthma incidence (children),                        1.11,     0.94,     1.31,         1, asthma onset RR
+TotalPM25, Asthma incidence (children),                        1.33,     0.90,     1.98,         5, asthma onset RR
+NO2,       Asthma incidence (adults),                          1.10,     1.01,     1.21,        10, adult asthma onset RR
+NO2,       Acute lower respiratory infection (children),       1.09,     1.03,     1.16,        10,
+BC,        Acute lower respiratory infection (children),       1.30,     0.78,     2.18,         1,
+")
+
+# rr_keys: pollutant (column in the prep exposure files) -> `exposure` in
+# rr_table. Kept as "TotalPM25" so Monte Carlo seeds (and results) match
+# earlier runs: hia_person.R seeds each run from run_id and this key.
+rr_keys <- c(PM25 = "TotalPM25", NO2 = "NO2", BC = "BC")
+
+# Counterfactual concentration per pollutant (ug/m3), burden analyses only:
+# delta = max(test - counterfactual, 0).
+counterfactuals <- c(PM25 = 0, NO2 = 0, BC = 0)
+
+# -----------------------------------------------------------------------------
 # Baseline health outcomes: race/ethnicity, sex, units, imputation
 # -----------------------------------------------------------------------------
 # IHME categories: Hispanic (any race) is its own group; the others are
@@ -165,6 +202,7 @@ project_defaults <- list(
   scenario_exclude = "^[._]|^archive$",   # folders skipped when scenarios = NULL
   grid_scenario    = "baseline",          # scenario whose grid locates people
   comparisons      = NULL,                # data.frame(reference, test); reference "counterfactual" = burden
+  run_specs        = NULL,                # health outcome runs for hia_person.R (list of lists; see port_elec.R)
   hia_sources      = NULL,                # pollutant sources to analyse; NULL = every source in the manifest
   grid_crs         = 26910,               # IMPACTS grid (UTM 10N)
   pollutant_cols   = c(PM25 = "TotalPM25", NO2 = "NO2", BC = "BC"),  # output = input column

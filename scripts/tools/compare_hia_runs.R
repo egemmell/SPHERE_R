@@ -2,12 +2,8 @@
 # compare_hia_runs.R — compare two sets of HIA results (sensitivity analysis)
 #
 # A is the reference, B the alternative (e.g. a different imputation method,
-# minimum age, q_flags, prep or relative risks). Each side is either
-#   format "hia"     a hia_person.R output folder:
-#                    results/<project>/hia_<geo>_<timestamp>/
-#   format "legacy"  burden outputs of the old baseline_burden_person.R
-#                    (<tag>_all_scenarios_<ts>_burden_totals.csv, ...);
-#                    burden comparisons only
+# minimum age, q_flags, prep or relative risks). Each side is a hia_person.R
+# output folder: results/<project>/hia_<geo>_<timestamp>/
 # Everything both sides have in common is compared: comparisons (burden
 # "counterfactual_vs_<scenario>" and scenario "<reference>_vs_<test>"),
 # exposure sources, outcome runs (matched by run_id) and pollutants, at one
@@ -15,9 +11,8 @@
 #
 # What it reports:
 #   - what differs in the methods: each run's settings (outcome, rate source,
-#     rate geography, strata, q_flags, RR key, counterfactual, n_sim) and,
-#     for hia folders, hia_config.rds (prep folder, analysis geography, seed,
-#     relative risks)
+#     rate geography, strata, q_flags, RR key, counterfactual, n_sim) and
+#     hia_config.rds (prep folder, analysis geography, seed, relative risks)
 #   - study-area totals: medians and 95% UIs, % difference (B - A, relative
 #     to |A|: for a scenario comparison with A = -1.0 and B = -1.2, -20%
 #     means B shows a 20% larger decrease), UI overlap,
@@ -29,8 +24,8 @@
 #
 # Outputs: <results>/<project>/sensitivity/<A>_vs_<B>_<timestamp>/
 #   settings_compare.csv   run settings, A and B, with a `differs` flag
-#   config_compare.csv     hia_config.rds settings (hia folders only)
-#   rr_compare.csv         relative risks that differ (hia folders only)
+#   config_compare.csv     hia_config.rds settings
+#   rr_compare.csv         relative risks that differ
 #   totals_compare.csv     one row per comparison x source x run x pollutant
 #   geo_compare.csv        one row per ... x area
 #   summary_by_run.csv     area-level agreement per comparison x source x run x pollutant
@@ -54,22 +49,15 @@ source("config.R")
 
 project <- "port_elec"
 
-# A = reference, B = alternative. For format "hia", dir = the hia_* folder,
-# or NULL for the newest (B) / second newest (A) hia_* folder of the project.
+# A = reference, B = alternative. run = the hia_<geo>_<timestamp> folder name
+# in results/<project>/, or NULL for the newest (B) / second newest (A) one.
 run_a <- list(
   label = "Old scripts",
-  format = "legacy",
-  dir = "~/BREATHE/BREATHE_PROJECT/data/output/port_elec/burden_analysis",
-  tag = "baseline_burden",            # legacy only: file prefix
-  ts = NULL,                          # legacy only: e.g. "20261031_1215"; NULL = newest
-  transport_run = "baseline"          # legacy only
+  run   = "hia_tract_20261204_154500"
 )
-# run_a <- list(label = "County imputation", format = "hia",
-#               dir = "results/port_elec/hia_tract_20261204_154500")
 run_b <- list(
-  label = "hia_person.R",
-  format = "hia",
-  dir = NULL
+  label = "Move settings to configs",
+  run   = NULL
 )
 
 compare_geo <- "tract"   # "tract", "county", or the runs' analysis geography ("block_group", "block")
@@ -107,7 +95,7 @@ read_output <- function(f) {
     if (inherits(spec$cols[[v]], "collector_logical")) spec$cols[[v]] <- col_double()
   ids <- c("geoid", "tract", "county", "rate_geoid", "run_id", "pollutant", "exposure",
            "source", "rate_source", "otcm_nm", "geolevl", "reference", "test", "analysis",
-           "comparison", "scenario", "transport_run", "q_flags", "strata_used", "rr_key")
+           "comparison", "scenario", "q_flags", "strata_used", "rr_key")
   for (v in intersect(ids, names(spec$cols))) spec$cols[[v]] <- col_character()
   d <- read_csv(f, col_types = spec, show_col_types = FALSE, progress = FALSE)
   if (nrow(problems(d)) > 0)
@@ -134,7 +122,6 @@ to_compare_geo <- function(d, side) {
     mutate(rate_per_100k = 1e5 * y_central_pt / P)
 }
 
-# ---- hia_person.R folders ----------------------------------------------------
 hia_folders <- function() {
   dirs <- list.dirs(cfg$paths$results, recursive = FALSE)
   dirs <- dirs[grepl("^hia_(tract|block_group|block)_\\d{8}_\\d{6}$", basename(dirs))]
@@ -143,12 +130,15 @@ hia_folders <- function() {
 }
 
 read_hia <- function(spec, side) {
-  dir <- spec$dir
-  if (is.null(dir)) {
+  if (is.null(spec$run)) {
     f <- hia_folders()
     k <- if (side == "B") 1 else 2
-    if (length(f) < k) stop(side, ": no hia_* folder to use; set its dir.")
+    if (length(f) < k) stop(side, ": no hia_* folder to use; set its run.")
     dir <- f[k]
+  } else {
+    if (!grepl("^hia_(tract|block_group|block)_\\d{8}_\\d{6}$", spec$run))
+      stop(side, ": run should look like hia_tract_20261204_154500, not ", spec$run)
+    dir <- file.path(cfg$paths$results, spec$run)
   }
   if (!dir.exists(dir)) stop(side, ": folder not found: ", dir)
   ageo <- sub("^hia_(tract|block_group|block)_.*$", "\\1", basename(dir))
@@ -189,52 +179,10 @@ read_hia <- function(spec, side) {
        config = if (file.exists(conf_f)) readRDS(conf_f) else NULL)
 }
 
-# ---- Old baseline_burden_person.R outputs ------------------------------------
-# Columns -> hia_person.R names: scenario (exposure source) -> exp_source,
-# source (baseline-rate source) -> rate_source, exposure basePM25 ->
-# pollutant PM25, paf_pct -> pct_of_cases, tract -> geoid
-read_legacy <- function(spec, side) {
-  dir <- spec$dir; tag <- spec$tag; trun <- spec$transport_run
-  ts  <- spec$ts
-  if (is.null(ts)) {
-    pat <- paste0("^", tag, "_.+_(\\d{8}_\\d{4})_burden_totals\\.csv$")
-    f   <- list.files(dir, pattern = pat)
-    if (length(f) == 0) stop(side, ": no ", tag, "_*_burden_totals.csv files in ", dir)
-    ts <- max(str_match(f, pat)[, 2])
-  }
-  message(side, " (", spec$label, "): ", dir, "/", tag, "_..._", ts, " (legacy)")
-
-  std <- function(d, src = NULL) {
-    d <- rename(d, any_of(c(rate_source = "source", pct_of_cases = "paf_pct", geoid = "tract")))
-    if ("scenario" %in% names(d)) d <- rename(d, exp_source = scenario) else d$exp_source <- src
-    if (!"pollutant" %in% names(d)) d$pollutant <- sub("^base", "", d$exposure)
-    if ("transport_run" %in% names(d)) d <- filter(d, transport_run == trun)
-    mutate(d, comparison = paste0("counterfactual_vs_", trun), .before = 1)
-  }
-  file_of <- function(part, stem) file.path(dir, paste0(tag, "_", part, "_", ts, "_", stem, ".csv"))
-  read_stem <- function(stem) {
-    f_all <- file_of("all_scenarios", stem)
-    if (file.exists(f_all)) return(std(read_output(f_all)))
-    pat <- paste0("^", tag, "_(.+)_", trun, "_", ts, "_", stem, "\\.csv$")
-    f   <- list.files(dir, pattern = pat)
-    if (length(f) == 0) return(NULL)
-    map_dfr(f, function(x) std(read_output(file.path(dir, x)), str_match(x, pat)[, 2]))
-  }
-  tot <- read_stem("burden_totals")
-  if (is.null(tot)) stop(side, ": old totals not found for timestamp ", ts)
-  geo <- if (compare_geo == "tract") read_stem("burden_by_tract") else NULL
-  if (is.null(geo)) geo <- read_stem("burden_by_geo")
-  if (is.null(geo)) stop(side, ": no old burden_by_tract / burden_by_geo files for timestamp ", ts)
-  list(label = spec$label, where = paste0(dir, "/", tag, "_", ts), analysis_geo = NA_character_,
-       geo = to_compare_geo(geo, side), tot = tot, config = NULL)
-}
-
-read_side <- function(spec, side)
-  switch(spec$format, hia = read_hia(spec, side), legacy = read_legacy(spec, side),
-         stop(side, ": format must be \"hia\" or \"legacy\"."))
-
-A <- read_side(run_a, "A")
-B <- read_side(run_b, "B")
+A <- read_hia(run_a, "A")
+B <- read_hia(run_b, "B")
+if (normalizePath(A$where) == normalizePath(B$where))
+  stop("A and B are the same folder: ", A$where)
 
 slug <- function(x) gsub("[^A-Za-z0-9]+", "-", x)
 out_dir <- file.path(cfg$paths$results, "sensitivity",
@@ -270,7 +218,7 @@ keys <- c("comparison", "exp_source", "run_id", "pollutant")
 
 # Run settings, from the totals (one row per run)
 setting_cols <- c("otcm_nm", "rate_source", "geolevl", "strata_used", "q_flags", "rr_key",
-                  "counterfactual", "n_sim", "analysis_geo")
+                  "counterfactual", "n_sim", "analysis_geo", "min_age")
 run_settings <- function(side) {
   d <- side$tot
   for (v in setting_cols) if (!v %in% names(d)) d[[v]] <- NA
@@ -288,13 +236,17 @@ settings_compare <- full_join(run_settings(A), run_settings(B), by = c("run_id",
   filter(!(is.na(a) & is.na(b))) |>
   arrange(run_id, pollutant, setting)
 
-# hia_config.rds (hia folders only)
+# hia_config.rds
 config_compare <- NULL
 rr_compare     <- NULL
 if (!is.null(A$config) && !is.null(B$config)) {
-  show <- function(x) if (is.null(x)) NA_character_ else
-    paste(format(unlist(x)), collapse = ", ")
-  items <- c("prep_dir", "analysis_geo", "n_sim", "seed", "rr_keys", "counterfactuals")
+  show <- function(x) {
+    if (is.null(x)) return(NA_character_)
+    v <- unlist(x)
+    if (!is.null(names(v))) { v <- v[order(names(v))]; return(paste0(names(v), " = ", v, collapse = ", ")) }
+    paste(format(v), collapse = ", ")
+  }
+  items <- c("prep_dir", "analysis_geo", "n_sim", "seed", "outcome_min_age", "rr_keys", "counterfactuals")
   config_compare <- tibble(
     setting = items,
     a = vapply(items, function(i) show(A$config[[i]]), ""),

@@ -34,6 +34,9 @@ From elsewhere, point it at the repo first:
 
 **Health outcomes at baseline**
 - Rates are shown per 100,000 person-years; prevalence is shown as %.
+- Colours run on a continuous scale from light to dark blue. By default the
+  scale starts at 0, so the depth of colour is proportional to the rate;
+  "Lowest value" spreads the colours over the range of the data instead.
 - State-level rates (e.g. GBD asthma incidence) are drawn over the whole SFBA.
 - The popup gives the CI, quality flag and, where present, `imputed_from`.
 - Age groups are those the HIA uses: bands entirely below an outcome's

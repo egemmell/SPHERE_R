@@ -20,15 +20,16 @@ baseline_ui <- function(id, outcomes) {
                                       "Upper 95% CI" = "mx_upper",
                                       "Relative CI width" = "ci_rel"),
                           selected = "mx"),
-      shiny::radioButtons(ns("scale"), "Colour scale",
-                          choices = c("Quintiles" = "quantile", "Continuous" = "continuous"),
-                          inline = TRUE),
+      shiny::radioButtons(ns("scale"), "Colour scale starts at",
+                          choices = c("0" = "zero", "Lowest value" = "min"), inline = TRUE),
       shiny::hr(),
       shiny::uiOutput(ns("summary")),
       shiny::downloadButton(ns("download"), "Download selection (CSV)", class = "btn-sm")
     ),
     bslib::navset_card_tab(
-      bslib::nav_panel("Map",   leaflet::leafletOutput(ns("map"), height = "72vh")),
+      bslib::nav_panel("Map",
+                       shiny::uiOutput(ns("map_title")),   # what the map shows, above it
+                       leaflet::leafletOutput(ns("map"), height = "68vh")),
       bslib::nav_panel("Table", DT::DTOutput(ns("table")))
     )
   )
@@ -43,6 +44,9 @@ baseline_server <- function(id, outcomes_df, geo) {
       sel <- if (!is.null(cur) && cur %in% choices) cur
              else if (!is.null(prefer) && any(prefer %in% choices)) prefer[prefer %in% choices][1]
              else choices[1]
+      # Hold the input until the browser sends the new value, so nothing is
+      # computed with a stale choice (e.g. an old dataset with a new outcome)
+      if (!identical(cur, sel)) shiny::freezeReactiveValue(input, inputId)
       shiny::updateSelectInput(session, inputId, choices = choices, selected = sel)
     }
 
@@ -120,19 +124,36 @@ baseline_server <- function(id, outcomes_df, geo) {
       list(sf = m, lvl = lvl, unit = unit)
     })
 
+    output$map_title <- shiny::renderUI(
+      shiny::div(class = "map-title", shiny::HTML(map_title())))
+
     output$map <- leaflet::renderLeaflet(base_map())
 
     last_lvl <- shiny::reactiveVal("")
     shiny::observe({
       md <- map_data()
-      pal <- make_palette(md$sf$value,
-                          scale = if (md$lvl == "state") "continuous" else input$scale)
+      pal <- make_palette(md$sf$value, from_zero = !identical(input$scale, "min"))
       title <- if (input$metric == "ci_rel") "Relative CI width<br>(upper \u2212 lower) / rate"
                else gsub(" per ", "<br>per ", md$unit)
       fit <- shiny::isolate(last_lvl()) != md$lvl
       draw_choropleth(leaflet::leafletProxy("map", session), md$sf, pal, title,
                       level = md$lvl, fit = fit)
       last_lvl(md$lvl)
+    })
+
+    # Title on the map: outcome, data source, strata and the measure shown
+    map_title <- shiny::reactive({
+      d <- sel()
+      what <- c(mx = "Baseline rate", mx_lower = "Lower 95% CI of the baseline rate",
+                mx_upper = "Upper 95% CI of the baseline rate",
+                ci_rel = "Relative CI width of the baseline rate")[[input$metric]]
+      unit <- if (input$metric == "ci_rel") "(upper \u2212 lower) / rate" else d$unit[1]
+      map_title_html(c(
+        sprintf("%s \u2014 %s", lbl(input$outcome, c(fallback_labels$outcome, config_labels("outcome_labels"))), tolower(what)),
+        sprintf("Source: %s \u00b7 %s \u00b7 %s", d$source[1], geo_word[[d$geolevl[1]]], d$year[1]),
+        sprintf("Age %s \u00b7 Sex: %s \u00b7 Race/ethnicity: %s", input$age, input$sex, input$race),
+        sprintf("Unit: %s", unit)
+      ))
     })
 
     output$summary <- shiny::renderUI({
