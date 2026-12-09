@@ -27,7 +27,9 @@ baseline_ui <- function(id, outcomes) {
       shiny::downloadButton(ns("download"), "Download selection (CSV)", class = "btn-sm")
     ),
     bslib::navset_card_tab(
-      bslib::nav_panel("Map",   leaflet::leafletOutput(ns("map"), height = "72vh")),
+      bslib::nav_panel("Map",
+                       shiny::uiOutput(ns("map_title")),   # what the map shows, above it
+                       leaflet::leafletOutput(ns("map"), height = "68vh")),
       bslib::nav_panel("Table", DT::DTOutput(ns("table")))
     )
   )
@@ -61,7 +63,7 @@ baseline_server <- function(id, outcomes_df, geo) {
     })
 
     # Age bands the HIA uses: bands lying entirely below the outcome's minimum
-    # age (outcome_min_age in config.R, e.g. 18+ for adult-RR mortality) are
+    # age (outcome_min_age in config.R, e.g. 15+ for adult-RR mortality) are
     # dropped. A band that straddles it (e.g. "10 to 19") is kept: the HIA
     # applies its rate to ages at or above the minimum only.
     min_age <- shiny::reactive(min_age_for(input$outcome))
@@ -122,6 +124,9 @@ baseline_server <- function(id, outcomes_df, geo) {
       list(sf = m, lvl = lvl, unit = unit)
     })
 
+    output$map_title <- shiny::renderUI(
+      shiny::div(class = "map-title", shiny::HTML(map_title())))
+
     output$map <- leaflet::renderLeaflet(base_map())
 
     last_lvl <- shiny::reactiveVal("")
@@ -134,6 +139,21 @@ baseline_server <- function(id, outcomes_df, geo) {
       draw_choropleth(leaflet::leafletProxy("map", session), md$sf, pal, title,
                       level = md$lvl, fit = fit)
       last_lvl(md$lvl)
+    })
+
+    # Title on the map: outcome, data source, strata and the measure shown
+    map_title <- shiny::reactive({
+      d <- sel()
+      what <- c(mx = "Baseline rate", mx_lower = "Lower 95% CI of the baseline rate",
+                mx_upper = "Upper 95% CI of the baseline rate",
+                ci_rel = "Relative CI width of the baseline rate")[[input$metric]]
+      unit <- if (input$metric == "ci_rel") "(upper \u2212 lower) / rate" else d$unit[1]
+      map_title_html(c(
+        sprintf("%s \u2014 %s", lbl(input$outcome, c(fallback_labels$outcome, config_labels("outcome_labels"))), tolower(what)),
+        sprintf("Source: %s \u00b7 %s \u00b7 %s", d$source[1], geo_word[[d$geolevl[1]]], d$year[1]),
+        sprintf("Age %s \u00b7 Sex: %s \u00b7 Race/ethnicity: %s", input$age, input$sex, input$race),
+        sprintf("Unit: %s", unit)
+      ))
     })
 
     output$summary <- shiny::renderUI({

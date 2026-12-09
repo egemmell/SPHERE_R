@@ -36,20 +36,28 @@ navbar_args <- if (utils::packageVersion("bslib") >= "0.9.0") {
   list(collapsible = FALSE)
 }
 
+# App styles, compiled into the Bootstrap theme so they are always applied:
+#   - tabs in one row beside the title at any window width (Bootstrap stacks
+#     them in a column when the navbar does not collapse)
+#   - the title block above each map
+app_css <- "
+.navbar > .container-fluid { flex-wrap: nowrap !important; align-items: center; }
+.navbar .navbar-collapse { display: flex !important; flex-basis: auto !important;
+                           flex-grow: 1 !important; justify-content: flex-start !important; }
+.navbar .navbar-nav, .navbar ul.nav { display: flex !important; flex-direction: row !important;
+                                      flex-wrap: nowrap !important; align-items: center; gap: 1.5rem; }
+.navbar .nav-link, .navbar-brand { white-space: nowrap; }
+.map-title { font-size: 14px; line-height: 1.4; margin: 0 0 8px 2px; }
+.map-title-sub { color: #555; font-size: 13px; }
+"
+
 ui <- do.call(bslib::page_navbar, c(navbar_args, list(
   title = "BREATHE HIA",
   id    = "main_tabs",
-  theme = bslib::bs_theme(version = 5, bootswatch = "flatly"),
+  theme = bslib::bs_add_rules(bslib::bs_theme(version = 5, bootswatch = "flatly"), app_css),
   bslib::nav_panel("Health outcomes at baseline", baseline_ui("baseline", outcome_choices)),
-  bslib::nav_panel("Results map",    results_ui("results")),
-  # bslib::nav_panel("Burden charts", burden_ui("burden")),
-  # Tabs in one row beside the title at any window width
-  header = shiny::tags$style(shiny::HTML("
-    .navbar > .container-fluid { flex-wrap: nowrap; }
-    .navbar .navbar-nav { flex-direction: row; gap: 1.25rem; }
-    .navbar .navbar-collapse { display: flex !important; flex-basis: auto; }
-    .navbar .nav-link, .navbar-brand { white-space: nowrap; }
-  "))
+  bslib::nav_panel("Results map",    results_ui("results"))
+  # , bslib::nav_panel("Burden charts", burden_ui("burden"))
 )))
 
 server <- function(input, output, session) {

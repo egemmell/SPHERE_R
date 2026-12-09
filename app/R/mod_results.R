@@ -27,6 +27,7 @@ results_ui <- function(id) {
       shiny::selectInput(ns("source"), "Exposure source", choices = NULL),
       shiny::selectInput(ns("run"), "Health outcome run", choices = NULL),
       shiny::selectInput(ns("pollutant"), "Pollutant", choices = NULL),
+      shiny::uiOutput(ns("pollutant_note")),   # pollutants not analysed for this run
       shiny::selectInput(ns("geo"), "Geography", choices = NULL),
       shiny::radioButtons(ns("metric"), "Show", choices = c("Rate per 100,000" = "rate_per_100k")),
       bslib::accordion(
@@ -50,7 +51,9 @@ results_ui <- function(id) {
       )
     ),
     bslib::navset_card_tab(
-      bslib::nav_panel("Map",   leaflet::leafletOutput(ns("map"), height = "72vh")),
+      bslib::nav_panel("Map",
+                       shiny::uiOutput(ns("map_title")),   # what the map shows, above it
+                       leaflet::leafletOutput(ns("map"), height = "68vh")),
       bslib::nav_panel("Table", DT::DTOutput(ns("table")))
     )
   )
@@ -174,8 +177,29 @@ results_server <- function(id, root, geo, active = shiny::reactive(TRUE)) {
       labs <- if ("otcm_nm" %in% names(r))
         sprintf("%s \u00b7 %s", r$run_id, lbl(r$otcm_nm, labs()$outcome)) else r$run_id
       update_keep("run", stats::setNames(r$run_id, labs))
-      p <- sort(unique(d$pollutant))
+    })
+
+    # Pollutants analysed for the chosen run only (e.g. child asthma prevalence
+    # has NO2 and BC but no PM2.5). The current pollutant is kept if the run
+    # has it, else PM2.5, else the first.
+    shiny::observe({
+      shiny::req(input$run)
+      d <- dat()
+      p <- sort(unique(d$pollutant[d$run_id == input$run]))
+      shiny::req(length(p) > 0)
       update_keep("pollutant", stats::setNames(p, lbl(p, labs()$pollutant)), prefer = "PM25")
+    })
+
+    # Note under the menu: pollutants in this results set that the chosen run
+    # was not analysed for (no relative risk for that outcome and pollutant)
+    output$pollutant_note <- shiny::renderUI({
+      shiny::req(input$run)
+      d <- dat()
+      missing <- setdiff(sort(unique(d$pollutant)), unique(d$pollutant[d$run_id == input$run]))
+      if (length(missing) == 0) return(NULL)
+      shiny::div(class = "text-muted small", style = "margin: -10px 0 12px 2px;",
+                 sprintf("%s not available for this outcome run",
+                         paste(lbl(missing, labs()$pollutant), collapse = ", ")))
     })
 
     sel <- shiny::reactive({
@@ -302,6 +326,42 @@ results_server <- function(id, root, geo, active = shiny::reactive(TRUE)) {
              prob_decrease     = "Probability<br>of a decrease",
              input$metric)
     })
+
+    # Title on the map: outcome, pollutant, source, scenario, baseline rates,
+    # strata and the measure shown
+    map_title <- shiny::reactive({
+      d <- sel(); cm <- cmp_row(); is_b <- cm$analysis == "burden"
+      noun <- case_noun(otcm())
+      first <- function(col) if (col %in% names(d)) as.character(d[[col]][1]) else NA_character_
+      metric_txt <- switch(input$metric,
+        rate_per_100k     = sprintf("%s %s %s", if (is_b) "Attributable" else "Change in attributable",
+                                    noun, per_100k(otcm())),
+        y_central         = sprintf("%s %s", if (is_b) "Attributable" else "Change in attributable", noun),
+        pct_of_cases      = sprintf("%% of all %s attributable", noun),
+        pct_change_attrib = sprintf("%% change in attributable %s", noun),
+        prob_decrease     = "Probability of a decrease",
+        input$metric)
+      rate_src <- first("rate_source"); rate_geo <- first("geolevl")
+      strata   <- first("strata_used")
+      map_title_html(c(
+        sprintf("%s: %s %s %s from %s",
+                lbl(otcm(), labs()$outcome),
+                if (is_b) noun else paste("change in", noun),
+                "attributable to", lbl(input$pollutant, labs()$pollutant),
+                tolower(lbl(input$source, labs()$source))),
+        if (is_b) sprintf("Scenario: %s (vs counterfactual)", lbl(cm$test, labs()$scenario))
+        else sprintf("Scenarios: %s vs %s (test \u2212 reference)",
+                     lbl(cm$test, labs()$scenario), lbl(cm$reference, labs()$scenario)),
+        paste0(c(if (!is.na(rate_src)) sprintf("Baseline rates: %s%s", rate_src,
+                                               if (!is.na(rate_geo)) paste0(", ", rate_geo) else ""),
+                 if (!is.na(strata)) sprintf("Strata: %s", strata),
+                 input$run), collapse = " \u00b7 "),
+        sprintf("%s \u00b7 by %s", metric_txt, geo_word[[level()]])
+      ))
+    })
+
+    output$map_title <- shiny::renderUI(
+      shiny::div(class = "map-title", shiny::HTML(map_title())))
 
     output$map <- leaflet::renderLeaflet(base_map())
 

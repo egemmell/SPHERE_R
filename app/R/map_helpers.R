@@ -138,6 +138,17 @@ result_scale <- function(values, type = c("sequential", "diverging", "probabilit
 # Draw (or redraw) the polygons and legend. Legend bottom left, over the
 # ocean. fit = TRUE zooms to the data.
 # -----------------------------------------------------------------------------
+# Map title: what the map shows, stated directly above the map, so a changed
+# outcome or pollutant is never mistaken for the previous one. lines:
+# character vector; the first is set in bold. Plain text (escaped here).
+map_title_html <- function(lines) {
+  lines <- htmltools::htmlEscape(lines[!is.na(lines) & nzchar(lines)])
+  if (length(lines) == 0) return(NULL)
+  paste0("<b>", lines[1], "</b>",
+         if (length(lines) > 1) paste0("<br><span class='map-title-sub'>",
+                                       paste(lines[-1], collapse = "<br>"), "</span>") else "")
+}
+
 draw_choropleth <- function(proxy, d, scale, legend_title, level, fit = FALSE,
                             na_label = "No estimate") {
   is_pal  <- is.function(scale)
